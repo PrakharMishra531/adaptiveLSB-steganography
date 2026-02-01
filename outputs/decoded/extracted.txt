@@ -1,0 +1,5 @@
+block-and-tackle style system with a traveling (moving) pulley attached to the hook/payload, creating a V-shaped string path between a fixed anchor point (right) and the winch spool (left), both mounted on a crossbar under the drone.
+- **Lateral forces** — When the payload swings sideways, tension in the two string legs pulls in **opposite horizontal directions** toward the fixed anchor and winch exit.
+- This creates a **restoring torque** that resists large lateral excursions — the farther the payload deviates from center, the stronger the horizontal component pulls it back toward the vertical bisector of the V.
+- Result: The system acts like a **physical pendulum with negative stiffness** in the lateral plane for small displacements → effective pendulum length appears **shorter** than actual string length, reducing swing period and amplitude.
+- In practice, this geometry damps lateral swinging noticeably compared to a single vertical line (especially at longer drops
