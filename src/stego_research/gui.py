@@ -17,6 +17,7 @@ from PIL import Image, ImageTk
 from stego_research.core.crypto import (
     encrypt_data,
     decrypt_data,
+    derive_prng_seed,
     HMAC_LENGTH,
     NONCE_LENGTH,
     SALT_LENGTH,
@@ -50,6 +51,7 @@ class StegoResearchGUI:
         self.encode_image_path: Optional[str] = None
         self.encode_secret_path: Optional[str] = None
         self.decode_image_path: Optional[str] = None
+        self.decode_original_image_path: Optional[str] = None
 
     def _setup_styles(self) -> None:
         """Configure professional ttk styles."""
@@ -268,6 +270,24 @@ class StegoResearchGUI:
         )
         self.decode_image_label.pack(side=tk.RIGHT, fill=tk.X, expand=True)
 
+        orig_image_frame = ttk.Frame(input_card, padding="5")
+        orig_image_frame.pack(fill=tk.X, pady=2)
+
+        ttk.Label(
+            orig_image_frame, text="Original Image (PNG):", style="Subheader.TLabel"
+        ).pack(anchor=tk.W)
+        self.decode_orig_image_btn = ttk.Button(
+            orig_image_frame,
+            text="Browse...",
+            command=self._browse_decode_original_image,
+            style="Secondary.TButton",
+        )
+        self.decode_orig_image_btn.pack(side=tk.RIGHT, padx=(10, 0))
+        self.decode_orig_image_label = ttk.Label(
+            orig_image_frame, text="No file selected", style="Info.TLabel"
+        )
+        self.decode_orig_image_label.pack(side=tk.RIGHT, fill=tk.X, expand=True)
+
         password_frame = ttk.Frame(input_card, padding="5")
         password_frame.pack(fill=tk.X, pady=2)
 
@@ -430,6 +450,20 @@ Developed for cryptographic research and educational purposes.
             )
             self._check_decode_ready()
 
+    def _browse_decode_original_image(self) -> None:
+        """Open file dialog for selecting original cover image."""
+        filepath = filedialog.askopenfilename(
+            title="Select Original Cover Image",
+            filetypes=[("PNG Images", "*.png"), ("All Files", "*.*")],
+        )
+        if filepath:
+            self.decode_original_image_path = filepath
+            filename = os.path.basename(filepath)
+            self.decode_orig_image_label.config(
+                text=filename[:30] + "..." if len(filename) > 30 else filename
+            )
+            self._check_decode_ready()
+
     def _check_encode_ready(self) -> None:
         """Check if all encode inputs are ready."""
         ready = all([self.encode_image_path, self.encode_secret_path])
@@ -437,7 +471,11 @@ Developed for cryptographic research and educational purposes.
 
     def _check_decode_ready(self) -> None:
         """Check if all decode inputs are ready."""
-        ready = self.decode_image_path and self.decode_password_entry.get()
+        ready = (
+            self.decode_image_path
+            and self.decode_original_image_path
+            and self.decode_password_entry.get()
+        )
         self.decode_btn.config(state=tk.NORMAL if ready else tk.DISABLED)
 
     def _perform_encode(self) -> None:
@@ -466,6 +504,8 @@ Developed for cryptographic research and educational purposes.
             payload_length_bytes = struct.pack("!I", len(payload))
             full_payload = salt + payload_length_bytes + nonce + payload
 
+            prng_seed = derive_prng_seed(password, b"stego_prng_context")
+
             output_path = filedialog.asksaveasfilename(
                 title="Save Encoded Image",
                 defaultextension=".png",
@@ -478,7 +518,7 @@ Developed for cryptographic research and educational purposes.
                 self.encode_btn.config(state=tk.NORMAL)
                 return
 
-            embed_data(self.encode_image_path, full_payload, output_path)
+            embed_data(self.encode_image_path, full_payload, output_path, prng_seed)
 
             end_time = datetime.now()
             duration = (end_time - start_time).total_seconds() * 1000
@@ -536,31 +576,36 @@ Developed for cryptographic research and educational purposes.
         try:
             start_time = datetime.now()
 
-            raw_payload = extract_data(self.decode_image_path)
+            raw_payload = extract_data(
+                self.decode_image_path, password, self.decode_original_image_path
+            )
 
-            salt = raw_payload[:SALT_LENGTH]
-            length_bytes = raw_payload[
-                SALT_LENGTH : SALT_LENGTH + PAYLOAD_LENGTH_LENGTH
-            ]
-            nonce = raw_payload[
-                SALT_LENGTH + PAYLOAD_LENGTH_LENGTH : SALT_LENGTH
-                + PAYLOAD_LENGTH_LENGTH
-                + NONCE_LENGTH
-            ]
+            embedded_length = raw_payload[:PAYLOAD_LENGTH_LENGTH]
+            payload_length = struct.unpack("!I", embedded_length)[0]
+
             payload_with_hmac = raw_payload[
-                SALT_LENGTH + PAYLOAD_LENGTH_LENGTH + NONCE_LENGTH :
+                PAYLOAD_LENGTH_LENGTH : PAYLOAD_LENGTH_LENGTH + payload_length
             ]
-
-            payload_length = struct.unpack("!I", length_bytes)[0]
 
             if len(payload_with_hmac) < payload_length:
                 raise ValueError(
                     f"Payload length mismatch. Expected {payload_length} bytes, got {len(payload_with_hmac)}"
                 )
 
-            payload = payload_with_hmac[:payload_length]
+            salt = payload_with_hmac[:SALT_LENGTH]
+            pl_bytes = payload_with_hmac[
+                SALT_LENGTH : SALT_LENGTH + PAYLOAD_LENGTH_LENGTH
+            ]
+            nonce = payload_with_hmac[
+                SALT_LENGTH + PAYLOAD_LENGTH_LENGTH : SALT_LENGTH
+                + PAYLOAD_LENGTH_LENGTH
+                + NONCE_LENGTH
+            ]
+            ciphertext_with_hmac = payload_with_hmac[
+                SALT_LENGTH + PAYLOAD_LENGTH_LENGTH + NONCE_LENGTH :
+            ]
 
-            plaintext = decrypt_data(salt, nonce, payload, password)
+            plaintext = decrypt_data(salt, nonce, ciphertext_with_hmac, password)
 
             end_time = datetime.now()
             duration = (end_time - start_time).total_seconds() * 1000
@@ -592,12 +637,12 @@ Developed for cryptographic research and educational purposes.
 
             stats = self._generate_decode_stats(
                 plaintext_len=len(plaintext),
-                payload_len=len(payload),
+                payload_len=len(payload_with_hmac),
                 duration_ms=duration,
                 salt_hex=salt.hex()[:32],
                 nonce_hex=nonce.hex()[:24],
                 preview_text=preview_text,
-                ciphertext_len=len(payload) - HMAC_LENGTH,
+                ciphertext_len=len(ciphertext_with_hmac) - HMAC_LENGTH,
             )
 
             self._update_stats_text(self.decode_stats_text, stats)

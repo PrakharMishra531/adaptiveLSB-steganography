@@ -1,7 +1,7 @@
 """Cryptographic operations for stegolib.
 
 This module handles AES-256-GCM encryption, HMAC-SHA256 authentication,
-and PBKDF2 key derivation for secure image steganography.
+PBKDF2 key derivation, and PRNG seed derivation for secure image steganography.
 """
 
 import os
@@ -19,6 +19,7 @@ NONCE_LENGTH: int = 12
 TAG_LENGTH: int = 16
 HMAC_LENGTH: int = 32
 ITERATIONS: int = 100000
+PRNG_SEED_LENGTH: int = 32
 
 
 def derive_key(password: str, salt: bytes) -> bytes:
@@ -41,6 +42,28 @@ def derive_key(password: str, salt: bytes) -> bytes:
         algorithm=hashes.SHA256(),
         length=KEY_LENGTH,
         salt=salt,
+        iterations=ITERATIONS,
+        backend=default_backend(),
+    )
+    return kdf.derive(password.encode())
+
+
+def derive_prng_seed(password: str, context: bytes) -> bytes:
+    """Derive a 32-byte seed for PRNG from password using PBKDF2.
+
+    Uses a different context to ensure separation from encryption/HMAC keys.
+
+    Args:
+        password: The password string to derive the seed from.
+        context: Context bytes for PRNG seed derivation.
+
+    Returns:
+        A 32-byte seed for PRNG.
+    """
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=PRNG_SEED_LENGTH,
+        salt=context,
         iterations=ITERATIONS,
         backend=default_backend(),
     )
